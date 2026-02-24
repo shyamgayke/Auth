@@ -1,22 +1,34 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import User from '@/models/User';
+import { cookies } from 'next/headers';
+import jwt from 'jsonwebtoken';
 import { updateProfileSchema, changePasswordSchema } from '@/lib/validators';
 import { comparePassword, hashPassword } from '@/lib/auth';
 
-export async function GET(request: Request) {
+// ======================
+// GET USER PROFILE
+// ======================
+export async function GET() {
   try {
-    const userId = request.headers.get('x-user-id');
+    const cookieStore = cookies();
+    const token = cookieStore.get('accessToken')?.value;
 
-    if (!userId) {
+    if (!token) {
       return NextResponse.json(
         { message: 'Unauthorized' },
         { status: 401 }
       );
     }
 
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_ACCESS_SECRET!
+    ) as { userId: string };
+
     await dbConnect();
-    const user = await User.findById(userId);
+
+    const user = await User.findById(decoded.userId);
 
     if (!user) {
       return NextResponse.json(
@@ -37,27 +49,36 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error('Profile GET error:', error);
     return NextResponse.json(
-      { message: 'Internal server error' },
-      { status: 500 }
+      { message: 'Unauthorized' },
+      { status: 401 }
     );
   }
 }
 
+// ======================
+// UPDATE PROFILE
+// ======================
 export async function PUT(request: Request) {
   try {
-    const userId = request.headers.get('x-user-id');
+    const cookieStore = cookies();
+    const token = cookieStore.get('accessToken')?.value;
 
-    if (!userId) {
+    if (!token) {
       return NextResponse.json(
         { message: 'Unauthorized' },
         { status: 401 }
       );
     }
 
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_ACCESS_SECRET!
+    ) as { userId: string };
+
     const body = await request.json();
     await dbConnect();
 
-    // Check if updating name or password
+    // Update Name
     if (body.name) {
       const validation = updateProfileSchema.safeParse(body);
       if (!validation.success) {
@@ -68,29 +89,18 @@ export async function PUT(request: Request) {
       }
 
       const user = await User.findByIdAndUpdate(
-        userId,
+        decoded.userId,
         { name: validation.data.name },
         { new: true }
       );
 
-      if (!user) {
-        return NextResponse.json(
-          { message: 'User not found' },
-          { status: 404 }
-        );
-      }
-
       return NextResponse.json({
         success: true,
-        user: {
-          id: user._id,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-        },
+        user,
       });
     }
 
+    // Change Password
     if (body.currentPassword && body.newPassword) {
       const validation = changePasswordSchema.safeParse(body);
       if (!validation.success) {
@@ -100,7 +110,7 @@ export async function PUT(request: Request) {
         );
       }
 
-      const user = await User.findById(userId).select('+password');
+      const user = await User.findById(decoded.userId).select('+password');
       if (!user) {
         return NextResponse.json(
           { message: 'User not found' },
@@ -121,7 +131,8 @@ export async function PUT(request: Request) {
       }
 
       const hashedPassword = await hashPassword(validation.data.newPassword);
-      await User.findByIdAndUpdate(userId, {
+
+      await User.findByIdAndUpdate(decoded.userId, {
         password: hashedPassword,
       });
 
@@ -138,8 +149,8 @@ export async function PUT(request: Request) {
   } catch (error) {
     console.error('Profile PUT error:', error);
     return NextResponse.json(
-      { message: 'Internal server error' },
-      { status: 500 }
+      { message: 'Unauthorized' },
+      { status: 401 }
     );
   }
 }
