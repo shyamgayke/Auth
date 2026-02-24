@@ -7,6 +7,12 @@ import { rateLimit, getClientIP } from '@/lib/rateLimit';
 
 export async function POST(request: Request) {
   try {
+    // DEBUG: Log environment variables (without exposing secrets)
+    console.log("=== LOGIN DEBUG START ===");
+    console.log("MONGODB_URI loaded:", process.env.MONGODB_URI ? "YES (" + process.env.MONGODB_URI.substring(0, 20) + "...)" : "NO");
+    console.log("JWT_ACCESS_SECRET loaded:", process.env.JWT_ACCESS_SECRET ? "YES" : "NO");
+    console.log("JWT_REFRESH_SECRET loaded:", process.env.JWT_REFRESH_SECRET ? "YES" : "NO");
+    
     // Rate limiting
     const ip = getClientIP(request);
     const rateLimitResult = rateLimit(ip, 60000, 5);
@@ -31,26 +37,41 @@ export async function POST(request: Request) {
 
     const { email, password } = validation.data;
 
+    // DEBUG: Before MongoDB connection
+    console.log("Attempting MongoDB connection...");
     await dbConnect();
+    console.log("MongoDB connected successfully!");
 
+    // DEBUG: Before User.findOne
+    console.log("Finding user with email:", email.toLowerCase());
     // Find user
     const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
+    
     if (!user) {
+      console.log("User not found!");
       return NextResponse.json(
         { message: 'Invalid email or password' },
         { status: 401 }
       );
     }
+    console.log("User found:", user._id);
 
+    // DEBUG: Before bcrypt.compare
+    console.log("Verifying password with bcrypt...");
     // Verify password
     const isValidPassword = await comparePassword(password, user.password);
+    
     if (!isValidPassword) {
+      console.log("Invalid password!");
       return NextResponse.json(
         { message: 'Invalid email or password' },
         { status: 401 }
       );
     }
+    console.log("Password verified successfully!");
 
+    // DEBUG: Before JWT signing
+    console.log("Generating JWT tokens...");
     // Generate tokens
     const accessToken = generateAccessToken({
       userId: user._id.toString(),
@@ -64,6 +85,8 @@ export async function POST(request: Request) {
       role: user.role,
     });
 
+    console.log("Tokens generated successfully!");
+
     // Hash and store refresh token
     const hashedRefreshToken = await hashPassword(refreshToken);
     await User.findByIdAndUpdate(user._id, {
@@ -72,6 +95,8 @@ export async function POST(request: Request) {
 
     // Set cookies
     await setAuthCookies(accessToken, refreshToken);
+
+    console.log("=== LOGIN DEBUG END ===");
 
     return NextResponse.json({
       success: true,
@@ -83,9 +108,10 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    console.error('Login error:', error);
+    console.error('LOGIN ERROR:', error);
+    // Return actual error for debugging
     return NextResponse.json(
-      { message: 'Internal server error' },
+      { error: String(error), message: 'Internal server error' },
       { status: 500 }
     );
   }
